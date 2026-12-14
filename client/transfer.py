@@ -14,7 +14,9 @@ from crypto.manifest_auth import (
 
 
 CHUNK_SIZE = 1024 * 1024  # 1 MB
-
+MAX_MANIFEST_SIZE = 10 * 1024 * 1024  # 10 MB
+MAX_FILE_SIZE = 1024 * 1024 * 1024  # 1 GB
+MAX_CHUNKS = 1024
 
 def validate_manifest_structure(manifest):
     """
@@ -56,6 +58,12 @@ def validate_manifest_structure(manifest):
         raise ValueError("Invalid manifest structure.")
 
     if manifest["total_chunks"] < 0 or manifest["original_size"] < 0:
+        raise ValueError("Invalid manifest structure.")
+
+    if manifest["original_size"] > MAX_FILE_SIZE:
+        raise ValueError("Invalid manifest structure.")
+
+    if manifest["total_chunks"] > MAX_CHUNKS:
         raise ValueError("Invalid manifest structure.")
 
     if not isinstance(manifest["chunks"], list):
@@ -274,6 +282,10 @@ def decrypt_file(input_dir, output_path, key):
     output_path = Path(output_path)
 
     manifest_path = input_dir / "manifest.json"
+
+    # Reject oversized manifests before parsing JSON.
+    if manifest_path.stat().st_size > MAX_MANIFEST_SIZE:
+        raise ValueError("Manifest exceeds maximum size.")
 
     with open(manifest_path, "r") as manifest_file:
         manifest = json.load(manifest_file)

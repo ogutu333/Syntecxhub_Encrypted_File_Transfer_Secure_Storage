@@ -296,3 +296,32 @@ def test_chunk_count_must_match_original_size(tmp_path):
         decrypt_file(encrypted_dir, reconstructed, key)
 
     assert not reconstructed.exists()
+
+def test_oversized_manifest_rejected(tmp_path):
+    encrypted_dir, reconstructed, key = prepare_encrypted_file(tmp_path)
+
+    manifest_path = encrypted_dir / "manifest.json"
+
+    # Create a manifest larger than the configured maximum.
+    manifest_path.write_bytes(
+        b" " * (10 * 1024 * 1024 + 1)
+    )
+
+    with pytest.raises(ValueError, match="Manifest exceeds maximum size"):
+        decrypt_file(encrypted_dir, reconstructed, key)
+
+    assert not reconstructed.exists()
+
+
+def test_original_file_size_limit_enforced(tmp_path):
+    encrypted_dir, reconstructed, key = prepare_encrypted_file(tmp_path)
+
+    def modification(manifest):
+        manifest["original_size"] = 2 * 1024 * 1024 * 1024
+
+    create_authenticated_manifest(encrypted_dir, key, modification)
+
+    with pytest.raises(ValueError, match="Invalid manifest structure"):
+        decrypt_file(encrypted_dir, reconstructed, key)
+
+    assert not reconstructed.exists()
