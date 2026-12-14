@@ -211,3 +211,47 @@ def test_invalid_chunk_filename_rejected(
         decrypt_file(encrypted_dir, reconstructed, key)
 
     assert not reconstructed.exists()
+
+
+@pytest.mark.parametrize(
+    "modification",
+    [
+        lambda manifest: manifest.update({"chunks": None}),
+        lambda manifest: manifest["chunks"][0].update({"index": "zero"}),
+        lambda manifest: manifest["chunks"][0].update({"nonce": "invalid"}),
+        lambda manifest: manifest["chunks"][0].update({"sha256": "invalid"}),
+        lambda manifest: manifest["chunks"][0].update({"size": -1}),
+        lambda manifest: manifest.update({"original_size": -1}),
+        lambda manifest: manifest.update({"total_chunks": True}),
+    ],
+    ids=[
+        "chunks-not-a-list",
+        "invalid-chunk-index",
+        "invalid-nonce",
+        "invalid-chunk-hash",
+        "negative-chunk-size",
+        "negative-original-size",
+        "boolean-chunk-count",
+    ]
+)
+def test_malformed_authenticated_manifest_rejected(
+    tmp_path,
+    modification
+):
+    encrypted_dir, reconstructed, key = prepare_encrypted_file(
+        tmp_path
+    )
+
+    create_authenticated_manifest(
+        encrypted_dir,
+        key,
+        modification
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="Invalid manifest structure"
+    ):
+        decrypt_file(encrypted_dir, reconstructed, key)
+
+    assert not reconstructed.exists()

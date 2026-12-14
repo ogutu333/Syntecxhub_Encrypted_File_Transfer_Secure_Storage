@@ -16,6 +16,116 @@ from crypto.manifest_auth import (
 CHUNK_SIZE = 1024 * 1024  # 1 MB
 
 
+def validate_manifest_structure(manifest):
+    """
+    Validate manifest structure and metadata types.
+
+    This function checks data format and consistency.
+    Cryptographic authenticity is checked separately using HMAC.
+    """
+
+    if not isinstance(manifest, dict):
+        raise ValueError("Invalid manifest structure.")
+
+    required_fields = {
+        "algorithm",
+        "key_derivation",
+        "authentication",
+        "salt",
+        "chunk_size",
+        "total_chunks",
+        "original_size",
+        "original_sha256",
+        "chunks",
+        "hmac",
+    }
+
+    if not required_fields.issubset(manifest):
+        raise ValueError("Invalid manifest structure.")
+
+    if type(manifest["chunk_size"]) is not int:
+        raise ValueError("Invalid manifest structure.")
+
+    if manifest["chunk_size"] != CHUNK_SIZE:
+        raise ValueError("Invalid manifest structure.")
+
+    if type(manifest["total_chunks"]) is not int:
+        raise ValueError("Invalid manifest structure.")
+
+    if type(manifest["original_size"]) is not int:
+        raise ValueError("Invalid manifest structure.")
+
+    if manifest["total_chunks"] < 0 or manifest["original_size"] < 0:
+        raise ValueError("Invalid manifest structure.")
+
+    if not isinstance(manifest["chunks"], list):
+        raise ValueError("Invalid manifest structure.")
+
+    if manifest["total_chunks"] != len(manifest["chunks"]):
+        raise ValueError("Invalid manifest structure.")
+
+    if not isinstance(manifest["original_sha256"], str):
+        raise ValueError("Invalid manifest structure.")
+
+    if not re.fullmatch(r"[0-9a-f]{64}", manifest["original_sha256"]):
+        raise ValueError("Invalid manifest structure.")
+
+    if not isinstance(manifest["hmac"], str):
+        raise ValueError("Invalid manifest structure.")
+
+    if not re.fullmatch(r"[0-9a-f]{64}", manifest["hmac"]):
+        raise ValueError("Invalid manifest structure.")
+
+    for index, chunk in enumerate(manifest["chunks"]):
+
+        if not isinstance(chunk, dict):
+            raise ValueError("Invalid manifest structure.")
+
+        required_chunk_fields = {
+            "index",
+            "filename",
+            "nonce",
+            "size",
+            "sha256",
+        }
+
+        if not required_chunk_fields.issubset(chunk):
+            raise ValueError("Invalid manifest structure.")
+
+        if type(chunk["index"]) is not int or chunk["index"] != index:
+            raise ValueError("Invalid manifest structure.")
+
+        if type(chunk["size"]) is not int:
+            raise ValueError("Invalid manifest structure.")
+
+        if chunk["size"] <= 0 or chunk["size"] > CHUNK_SIZE:
+            raise ValueError("Invalid manifest structure.")
+
+        if not isinstance(chunk["filename"], str):
+            raise ValueError("Invalid manifest structure.")
+
+        if not isinstance(chunk["nonce"], str):
+            raise ValueError("Invalid manifest structure.")
+
+        if not re.fullmatch(r"[0-9a-f]{24}", chunk["nonce"]):
+            raise ValueError("Invalid manifest structure.")
+
+        if not isinstance(chunk["sha256"], str):
+            raise ValueError("Invalid manifest structure.")
+
+        if not re.fullmatch(r"[0-9a-f]{64}", chunk["sha256"]):
+            raise ValueError("Invalid manifest structure.")
+
+    if sum(chunk["size"] for chunk in manifest["chunks"]) != manifest["original_size"]:
+        raise ValueError("Invalid manifest structure.")
+
+    if manifest["original_size"] == 0 and manifest["total_chunks"] != 0:
+        raise ValueError("Invalid manifest structure.")
+
+    if manifest["original_size"] > 0 and manifest["total_chunks"] == 0:
+        raise ValueError("Invalid manifest structure.")
+
+
 def calculate_sha256(file_path):
     """
     Calculate the SHA-256 hash of a file
@@ -168,6 +278,9 @@ def decrypt_file(input_dir, output_path, key):
         authentication_key
     ):
         raise ValueError("Manifest authentication failed.")
+
+    # Validate the structure after successful authentication
+    validate_manifest_structure(manifest)
 
     # Only trust manifest metadata after authentication.
     if manifest["algorithm"] != "AES-256-GCM":
