@@ -116,13 +116,34 @@ def validate_manifest_structure(manifest):
         if not re.fullmatch(r"[0-9a-f]{64}", chunk["sha256"]):
             raise ValueError("Invalid manifest structure.")
 
-    if sum(chunk["size"] for chunk in manifest["chunks"]) != manifest["original_size"]:
+    original_size = manifest["original_size"]
+    total_chunks = manifest["total_chunks"]
+    chunks = manifest["chunks"]
+
+    # Calculate how many chunks the original file should require.
+    expected_chunks = (
+        (original_size + CHUNK_SIZE - 1) // CHUNK_SIZE
+    )
+
+    if total_chunks != expected_chunks:
         raise ValueError("Invalid manifest structure.")
 
-    if manifest["original_size"] == 0 and manifest["total_chunks"] != 0:
-        raise ValueError("Invalid manifest structure.")
+    # Confirm that all non-final chunks are exactly CHUNK_SIZE.
+    for chunk in chunks[:-1]:
+        if chunk["size"] != CHUNK_SIZE:
+            raise ValueError("Invalid manifest structure.")
 
-    if manifest["original_size"] > 0 and manifest["total_chunks"] == 0:
+    # Confirm that the final chunk has the expected size.
+    if total_chunks > 0:
+        expected_last_chunk_size = (
+            original_size - CHUNK_SIZE * (total_chunks - 1)
+        )
+
+        if chunks[-1]["size"] != expected_last_chunk_size:
+            raise ValueError("Invalid manifest structure.")
+
+    # Confirm that all chunk sizes add up to the original file size.
+    if sum(chunk["size"] for chunk in chunks) != original_size:
         raise ValueError("Invalid manifest structure.")
 
 

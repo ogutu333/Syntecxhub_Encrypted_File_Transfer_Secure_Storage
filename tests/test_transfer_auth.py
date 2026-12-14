@@ -255,3 +255,44 @@ def test_malformed_authenticated_manifest_rejected(
         decrypt_file(encrypted_dir, reconstructed, key)
 
     assert not reconstructed.exists()
+
+def test_non_final_chunk_must_be_full_size(tmp_path):
+    # Create a file containing exactly two full chunks.
+    original = tmp_path / "large_original.bin"
+    original.write_bytes(b"A" * (2 * 1024 * 1024))
+
+    encrypted_dir = tmp_path / "large_encrypted"
+    reconstructed = tmp_path / "reconstructed.bin"
+    key = generate_key()
+
+    encrypt_file(original, encrypted_dir, key)
+
+    def modification(manifest):
+        manifest["chunks"][0]["size"] = 100
+
+    create_authenticated_manifest(
+        encrypted_dir,
+        key,
+        modification
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="Invalid manifest structure"
+    ):
+        decrypt_file(encrypted_dir, reconstructed, key)
+
+    assert not reconstructed.exists()
+
+def test_chunk_count_must_match_original_size(tmp_path):
+    encrypted_dir, reconstructed, key = prepare_encrypted_file(tmp_path)
+
+    def modification(manifest):
+        manifest["total_chunks"] = 2
+
+    create_authenticated_manifest(encrypted_dir, key, modification)
+
+    with pytest.raises(ValueError, match="Invalid manifest structure"):
+        decrypt_file(encrypted_dir, reconstructed, key)
+
+    assert not reconstructed.exists()
