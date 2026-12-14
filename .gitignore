@@ -1,0 +1,38 @@
+# Virtual environment
+venv/
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Pytest
+.pytest_cache/
+
+# Secrets and encryption keys
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+
+# Certificates
+certs/
+
+# Generated encrypted storage
+storage/*
+!storage/.gitkeep
+
+# Logs
+logs/*
+!logs/.gitkeep
+
+# Test artifacts
+*.tmp
+*.bin
+
+# IDE files
+.vscode/
+.idea/
+
+# Generated test files
+test_files/

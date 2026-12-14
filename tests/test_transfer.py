@@ -1,0 +1,138 @@
+
+import pytest
+
+from pathlib import Path
+
+from client.encryption import generate_key
+from client.transfer import encrypt_file, decrypt_file
+
+
+def test_file_chunking_and_reconstruction(tmp_path):
+
+    original = tmp_path / "original.txt"
+
+    original.write_bytes(
+        b"A" * (1024 * 1024 * 2 + 500)
+    )
+
+    encrypted_dir = tmp_path / "encrypted"
+    reconstructed = tmp_path / "reconstructed.txt"
+
+    key = generate_key()
+
+    manifest = encrypt_file(
+        original,
+        encrypted_dir,
+        key
+    )
+
+    assert manifest["total_chunks"] == 3
+
+    result = decrypt_file(
+        encrypted_dir,
+        reconstructed,
+        key
+    )
+
+    assert result["status"] == "success"
+
+    assert reconstructed.read_bytes() == original.read_bytes()
+
+
+def test_encrypted_chunks_are_different(tmp_path):
+
+    original = tmp_path / "sample.txt"
+    original.write_bytes(b"Confidential information.")
+
+    encrypted_dir = tmp_path / "encrypted"
+
+    key = generate_key()
+
+    encrypt_file(original, encrypted_dir, key)
+
+    encrypted_chunk = (
+        encrypted_dir / "chunk_000000.bin"
+    ).read_bytes()
+
+    assert encrypted_chunk != original.read_bytes()
+
+
+def test_empty_file_reconstruction(tmp_path):
+
+    original = tmp_path / "empty.txt"
+    original.write_bytes(b"")
+
+    encrypted_dir = tmp_path / "encrypted"
+    reconstructed = tmp_path / "reconstructed.txt"
+
+    key = generate_key()
+
+    manifest = encrypt_file(
+        original,
+        encrypted_dir,
+        key
+    )
+
+    assert manifest["total_chunks"] == 0
+
+    decrypt_file(
+        encrypted_dir,
+        reconstructed,
+        key
+    )
+
+    assert reconstructed.read_bytes() == b""
+
+
+def test_modified_chunk_is_rejected(tmp_path):
+
+    original = tmp_path / "sample.txt"
+    original.write_bytes(b"Important security evidence.")
+
+    encrypted_dir = tmp_path / "encrypted"
+    reconstructed = tmp_path / "reconstructed.txt"
+
+    key = generate_key()
+
+    encrypt_file(original, encrypted_dir, key)
+
+    chunk_path = encrypted_dir / "chunk_000000.bin"
+
+    tampered = bytearray(chunk_path.read_bytes())
+    tampered[0] ^= 1
+
+    chunk_path.write_bytes(tampered)
+
+    with pytest.raises(ValueError, match="integrity"):
+        decrypt_file(
+            encrypted_dir,
+            reconstructed,
+            key
+        )
+
+    assert not reconstructed.exists()
+
+
+def test_wrong_key_cannot_reconstruct_file(tmp_path):
+
+    original = tmp_path / "sample.txt"
+    original.write_bytes(b"Sensitive information.")
+
+    encrypted_dir = tmp_path / "encrypted"
+    reconstructed = tmp_path / "reconstructed.txt"
+
+    key = generate_key()
+    wrong_key = generate_key()
+
+    encrypt_file(original, encrypted_dir, key)
+
+    from cryptography.exceptions import InvalidTag
+
+    with pytest.raises(InvalidTag):
+        decrypt_file(
+            encrypted_dir,
+            reconstructed,
+            wrong_key
+        )
+
+    assert not reconstructed.exists()
