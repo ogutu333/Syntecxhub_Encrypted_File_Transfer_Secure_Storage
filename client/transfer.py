@@ -1,10 +1,16 @@
 
 import json
 import hashlib
+import os
 
 from pathlib import Path
 
 from client.encryption import encrypt_data, decrypt_data
+from crypto.key_derivation import derive_keys
+from crypto.manifest_auth import (
+    create_manifest_hmac,
+    verify_manifest_hmac
+)
 
 
 CHUNK_SIZE = 1024 * 1024  # 1 MB
@@ -32,8 +38,12 @@ def calculate_sha256(file_path):
 
 def encrypt_file(file_path, output_dir, key):
     """
-    Read a file in chunks, encrypt each chunk,
-    and save the encrypted chunks and manifest.
+    Encrypt a file in chunks using AES-256-GCM.
+
+    Derive separate encryption and authentication keys
+    using HKDF-SHA256.
+
+    Authenticate the manifest using HMAC-SHA256.
     """
 
     file_path = Path(file_path)
@@ -49,6 +59,15 @@ def encrypt_file(file_path, output_dir, key):
 
     output_dir.mkdir(parents=True, exist_ok=True)
 
+    # Generate a unique salt for this file.
+    salt = os.urandom(16)
+
+    # Derive separate encryption and authentication keys.
+    encryption_key, authentication_key = derive_keys(
+        key,
+        salt
+    )
+
     chunks_metadata = []
     total_chunks = 0
     original_size = 0
@@ -61,7 +80,10 @@ def encrypt_file(file_path, output_dir, key):
             if not chunk:
                 break
 
-            nonce, ciphertext = encrypt_data(chunk, key)
+            nonce, ciphertext = encrypt_data(
+                chunk,
+                encryption_key
+            )
 
             chunk_filename = f"chunk_{total_chunks:06d}.bin"
 
@@ -85,12 +107,21 @@ def encrypt_file(file_path, output_dir, key):
 
     manifest = {
         "algorithm": "AES-256-GCM",
+        "key_derivation": "HKDF-SHA256",
+        "authentication": "HMAC-SHA256",
+        "salt": salt.hex(),
         "chunk_size": CHUNK_SIZE,
         "total_chunks": total_chunks,
         "original_size": original_size,
         "original_sha256": calculate_sha256(file_path),
         "chunks": chunks_metadata
     }
+
+    # Authenticate the complete manifest.
+    manifest["hmac"] = create_manifest_hmac(
+        manifest,
+        authentication_key
+    )
 
     manifest_path = output_dir / "manifest.json"
 
@@ -102,8 +133,10 @@ def encrypt_file(file_path, output_dir, key):
 
 def decrypt_file(input_dir, output_path, key):
     """
-    Verify and decrypt encrypted chunks,
-    reconstructing the original file.
+    Authenticate the manifest before trusting its metadata.
+
+    Derive the encryption and authentication keys,
+    verify the HMAC, then decrypt and reconstruct the file.
     """
 
     input_dir = Path(input_dir)
@@ -114,10 +147,39 @@ def decrypt_file(input_dir, output_path, key):
     with open(manifest_path, "r") as manifest_file:
         manifest = json.load(manifest_file)
 
-    chunks = manifest["chunks"]
+    # Validate the salt before deriving keys.
+    try:
+        salt = bytes.fromhex(manifest["salt"])
+    except (KeyError, TypeError, ValueError):
+        raise ValueError("Invalid or missing manifest salt.")
 
+    if len(salt) != 16:
+        raise ValueError("Invalid manifest salt length.")
+
+    # Derive the same keys used during encryption.
+    encryption_key, authentication_key = derive_keys(
+        key,
+        salt
+    )
+
+    # Authenticate the manifest before using its metadata.
+    if not verify_manifest_hmac(
+        manifest,
+        authentication_key
+    ):
+        raise ValueError("Manifest authentication failed.")
+
+    # Only trust manifest metadata after authentication.
     if manifest["algorithm"] != "AES-256-GCM":
         raise ValueError("Unsupported encryption algorithm.")
+
+    if manifest["key_derivation"] != "HKDF-SHA256":
+        raise ValueError("Unsupported key derivation method.")
+
+    if manifest["authentication"] != "HMAC-SHA256":
+        raise ValueError("Unsupported authentication method.")
+
+    chunks = manifest["chunks"]
 
     if manifest["total_chunks"] != len(chunks):
         raise ValueError("Chunk count mismatch.")
@@ -170,7 +232,7 @@ def decrypt_file(input_dir, output_path, key):
                 plaintext = decrypt_data(
                     nonce,
                     ciphertext,
-                    key
+                    encryption_key
                 )
 
                 if len(plaintext) != chunk_info["size"]:
@@ -202,3 +264,4 @@ def decrypt_file(input_dir, output_path, key):
         "original_size": total_size,
         "sha256": actual_file_hash
     }
+

@@ -126,9 +126,10 @@ def test_wrong_key_cannot_reconstruct_file(tmp_path):
 
     encrypt_file(original, encrypted_dir, key)
 
-    from cryptography.exceptions import InvalidTag
-
-    with pytest.raises(InvalidTag):
+    with pytest.raises(
+        ValueError,
+        match="Manifest authentication failed"
+    ):
         decrypt_file(
             encrypted_dir,
             reconstructed,
@@ -136,3 +137,4 @@ def test_wrong_key_cannot_reconstruct_file(tmp_path):
         )
 
     assert not reconstructed.exists()
+
