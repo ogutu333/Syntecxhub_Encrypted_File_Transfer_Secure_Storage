@@ -3,7 +3,8 @@ import json
 
 from client.encryption import generate_key
 from client.transfer import encrypt_file, decrypt_file
-
+from crypto.key_derivation import derive_keys
+from crypto.manifest_auth import create_manifest_hmac
 
 def prepare_encrypted_file(tmp_path):
     """Create a small encrypted file for authentication tests."""
@@ -147,6 +148,65 @@ def test_modified_chunk_filename_rejected(tmp_path):
     with pytest.raises(
         ValueError,
         match="Manifest authentication failed"
+    ):
+        decrypt_file(encrypted_dir, reconstructed, key)
+
+    assert not reconstructed.exists()
+
+
+import pytest
+
+
+def create_authenticated_manifest(encrypted_dir, key, modification):
+    """Modify a manifest and generate a valid HMAC for testing."""
+
+    manifest_path = encrypted_dir / "manifest.json"
+
+    with open(manifest_path, "r") as file:
+        manifest = json.load(file)
+
+    modification(manifest)
+
+    salt = bytes.fromhex(manifest["salt"])
+
+    _, authentication_key = derive_keys(key, salt)
+
+    manifest["hmac"] = create_manifest_hmac(
+        manifest,
+        authentication_key
+    )
+
+    with open(manifest_path, "w") as file:
+        json.dump(manifest, file, indent=4)
+
+
+@pytest.mark.parametrize(
+    "malicious_filename",
+    [
+        "../outside.bin",
+        "/tmp/outside.bin",
+        "unexpected_file.bin",
+    ]
+)
+def test_invalid_chunk_filename_rejected(
+    tmp_path,
+    malicious_filename
+):
+    encrypted_dir, reconstructed, key = prepare_encrypted_file(
+        tmp_path
+    )
+
+    create_authenticated_manifest(
+        encrypted_dir,
+        key,
+        lambda manifest: manifest["chunks"][0].update({
+            "filename": malicious_filename
+        })
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="Invalid chunk filename"
     ):
         decrypt_file(encrypted_dir, reconstructed, key)
 

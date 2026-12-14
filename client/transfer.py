@@ -1,4 +1,4 @@
-
+import re
 import json
 import hashlib
 import os
@@ -214,7 +214,19 @@ def decrypt_file(input_dir, output_path, key):
 
             for chunk_info in chunks:
 
-                chunk_path = input_dir / chunk_info["filename"]
+                # Validate the chunk filename before accessing the filesystem.
+                filename = chunk_info["filename"]
+
+                expected_filename = f"chunk_{chunk_info['index']:06d}.bin"
+
+                if (
+                    not isinstance(filename, str)
+                    or not re.fullmatch(r"chunk_\d{6}\.bin", filename)
+                    or filename != expected_filename
+                ):
+                    raise ValueError("Invalid chunk filename.")
+
+                chunk_path = input_dir / filename
 
                 ciphertext = chunk_path.read_bytes()
 
