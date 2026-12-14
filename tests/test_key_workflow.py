@@ -3,6 +3,7 @@ import json
 import pytest
 
 from cryptography.exceptions import InvalidTag
+from unittest.mock import patch
 
 from client.key_workflow import (
     encrypt_file_with_password,
@@ -73,3 +74,58 @@ def test_wrong_password_prevents_file_recovery(tmp_path):
         )
 
     assert not recovered_file.exists()
+
+
+def test_encryption_failure_removes_partial_output_and_key(tmp_path):
+    original_file = tmp_path / "original.txt"
+    encrypted_dir = tmp_path / "encrypted"
+    key_file = tmp_path / "master_key.json"
+
+    original_file.write_bytes(b"Confidential test data.")
+
+    def simulate_encryption_failure(file_path, output_dir, key):
+        output_dir.mkdir(parents=True, exist_ok=True)
+        (output_dir / "partial_chunk.bin").write_bytes(b"partial data")
+        raise RuntimeError("Simulated encryption failure")
+
+    with patch(
+        "client.key_workflow.encrypt_file",
+        side_effect=simulate_encryption_failure,
+    ):
+        with pytest.raises(
+            RuntimeError,
+            match="Simulated encryption failure",
+        ):
+            encrypt_file_with_password(
+                original_file,
+                encrypted_dir,
+                key_file,
+                "StrongTestPassword123!",
+            )
+
+    assert not encrypted_dir.exists()
+    assert not key_file.exists()
+
+
+def test_existing_output_directory_is_preserved(tmp_path):
+    original_file = tmp_path / "original.txt"
+    encrypted_dir = tmp_path / "encrypted"
+    key_file = tmp_path / "master_key.json"
+
+    original_file.write_bytes(b"Confidential test data.")
+
+    encrypted_dir.mkdir()
+    existing_file = encrypted_dir / "important.txt"
+    existing_file.write_text("Do not delete this file.")
+
+    with pytest.raises(FileExistsError):
+        encrypt_file_with_password(
+            original_file,
+            encrypted_dir,
+            key_file,
+            "StrongTestPassword123!",
+        )
+
+    assert existing_file.exists()
+    assert existing_file.read_text() == "Do not delete this file."
+    assert not key_file.exists()

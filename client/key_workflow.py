@@ -1,4 +1,4 @@
-
+import shutil
 from pathlib import Path
 
 from crypto.key_manager import (
@@ -20,6 +20,20 @@ def encrypt_file_with_password(
     Generate and protect a master key, then encrypt a file.
     """
 
+    output_dir = Path(output_dir)
+    key_file = Path(key_file)
+
+    # Do not overwrite or interfere with existing data.
+    if output_dir.exists() and any(output_dir.iterdir()):
+        raise FileExistsError(
+            "Output directory must be empty."
+        )
+
+    if key_file.exists():
+        raise FileExistError(
+            "Key file already exists."
+        )
+
     master_key = generate_master_key()
 
     protect_master_key(
@@ -35,7 +49,13 @@ def encrypt_file_with_password(
             master_key
         )
     except Exception:
-        Path(key_file).unlink(missing_ok=True)
+        # Remove encrypted artifacts created by this operation.
+        if output_dir.exists():
+            shutil.rmtree(output_dir)
+
+        # Remove the protected key created by this operation.
+        key_file.unlink(missing_ok=True)
+
         raise
 
     return manifest
