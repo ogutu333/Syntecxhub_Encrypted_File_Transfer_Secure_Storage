@@ -238,6 +238,9 @@ def encrypt_file(file_path, output_dir, key):
                 if not chunk:
                     break
 
+                if original_size + len(chunk) > MAX_FILE_SIZE:
+                    raise ValueError("File exceeds maximum size.")
+
                 nonce, ciphertext = encrypt_data(
                     chunk,
                     encryption_key

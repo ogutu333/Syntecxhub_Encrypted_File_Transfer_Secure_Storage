@@ -1,4 +1,3 @@
-
 import pytest
 
 from pathlib import Path
@@ -230,3 +229,49 @@ def test_encryption_failure_removes_partial_output(tmp_path, monkeypatch):
 
     assert list(encrypted_dir.iterdir()) == []
     assert transfer.calculate_sha256(original) == original_hash
+
+
+def test_file_growth_during_encryption_is_rejected(tmp_path, monkeypatch):
+
+    import client.transfer as transfer
+
+    original = tmp_path / "growing_file.bin"
+
+    original.write_bytes(b"A" * transfer.CHUNK_SIZE)
+
+    encrypted_dir = tmp_path / "encrypted"
+
+    # Set a limit slightly above the initial file size.
+    monkeypatch.setattr(
+        transfer,
+        "MAX_FILE_SIZE",
+        transfer.CHUNK_SIZE + 50
+    )
+
+    real_encrypt_data = transfer.encrypt_data
+    file_extended = False
+
+    def extend_file_after_first_chunk(data, encryption_key):
+        nonlocal file_extended
+
+        if not file_extended:
+            file_extended = True
+
+            with open(original, "ab") as source:
+                source.write(b"B" * 100)
+
+        return real_encrypt_data(data, encryption_key)
+
+    monkeypatch.setattr(
+        transfer,
+        "encrypt_data",
+        extend_file_after_first_chunk
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="File exceeds maximum size"
+    ):
+        encrypt_file(original, encrypted_dir, generate_key())
+
+    assert list(encrypted_dir.iterdir()) == []
