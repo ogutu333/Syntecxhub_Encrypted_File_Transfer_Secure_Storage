@@ -184,6 +184,8 @@ def encrypt_file(file_path, output_dir, key):
     using HKDF-SHA256.
 
     Authenticate the manifest using HMAC-SHA256.
+
+    Remove files created during this operation if encryption fails.
     """
 
     file_path = Path(file_path)
@@ -212,77 +214,90 @@ def encrypt_file(file_path, output_dir, key):
 
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    # Generate a unique salt for this file.
-    salt = os.urandom(16)
+    created_files = []
 
-    # Derive separate encryption and authentication keys.
-    encryption_key, authentication_key = derive_keys(
-        key,
-        salt
-    )
+    try:
+        # Generate a unique salt for this file.
+        salt = os.urandom(16)
 
-    chunks_metadata = []
-    total_chunks = 0
-    original_size = 0
+        # Derive separate encryption and authentication keys.
+        encryption_key, authentication_key = derive_keys(
+            key,
+            salt
+        )
 
-    with open(file_path, "rb") as source:
+        chunks_metadata = []
+        total_chunks = 0
+        original_size = 0
 
-        while True:
-            chunk = source.read(CHUNK_SIZE)
+        with open(file_path, "rb") as source:
 
-            if not chunk:
-                break
+            while True:
+                chunk = source.read(CHUNK_SIZE)
 
-            nonce, ciphertext = encrypt_data(
-                chunk,
-                encryption_key
-            )
+                if not chunk:
+                    break
 
-            chunk_filename = f"chunk_{total_chunks:06d}.bin"
+                nonce, ciphertext = encrypt_data(
+                    chunk,
+                    encryption_key
+                )
 
-            chunk_path = output_dir / chunk_filename
+                chunk_filename = f"chunk_{total_chunks:06d}.bin"
+                chunk_path = output_dir / chunk_filename
 
-            with open(chunk_path, "xb") as encrypted_file:
-                encrypted_file.write(ciphertext)
+                with open(chunk_path, "xb") as encrypted_file:
+                    created_files.append(chunk_path)
+                    encrypted_file.write(ciphertext)
 
-            chunks_metadata.append({
-                "index": total_chunks,
-                "filename": chunk_filename,
-                "nonce": nonce.hex(),
-                "size": len(chunk),
-                "sha256": hashlib.sha256(
-                    ciphertext
-                ).hexdigest()
-            })
+                chunks_metadata.append({
+                    "index": total_chunks,
+                    "filename": chunk_filename,
+                    "nonce": nonce.hex(),
+                    "size": len(chunk),
+                    "sha256": hashlib.sha256(
+                        ciphertext
+                    ).hexdigest()
+                })
 
-            original_size += len(chunk)
-            total_chunks += 1
+                original_size += len(chunk)
+                total_chunks += 1
 
-    manifest = {
-        "algorithm": "AES-256-GCM",
-        "key_derivation": "HKDF-SHA256",
-        "authentication": "HMAC-SHA256",
-        "salt": salt.hex(),
-        "chunk_size": CHUNK_SIZE,
-        "total_chunks": total_chunks,
-        "original_size": original_size,
-        "original_sha256": calculate_sha256(file_path),
-        "chunks": chunks_metadata
-    }
+        manifest = {
+            "algorithm": "AES-256-GCM",
+            "key_derivation": "HKDF-SHA256",
+            "authentication": "HMAC-SHA256",
+            "salt": salt.hex(),
+            "chunk_size": CHUNK_SIZE,
+            "total_chunks": total_chunks,
+            "original_size": original_size,
+            "original_sha256": calculate_sha256(file_path),
+            "chunks": chunks_metadata
+        }
 
-    # Authenticate the complete manifest.
-    manifest["hmac"] = create_manifest_hmac(
-        manifest,
-        authentication_key
-    )
+        # Authenticate the complete manifest.
+        manifest["hmac"] = create_manifest_hmac(
+            manifest,
+            authentication_key
+        )
 
-    manifest_path = output_dir / "manifest.json"
+        manifest_path = output_dir / "manifest.json"
 
-    with open(manifest_path, "x") as manifest_file:
-        json.dump(manifest, manifest_file, indent=4)
+        with open(manifest_path, "x") as manifest_file:
+            created_files.append(manifest_path)
+            json.dump(manifest, manifest_file, indent=4)
 
-    return manifest
+        return manifest
 
+    except Exception:
+        # Remove only files created by this encryption attempt.
+        for created_file in reversed(created_files):
+            try:
+                created_file.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+        raise
 
 def decrypt_file(input_dir, output_path, key):
     """

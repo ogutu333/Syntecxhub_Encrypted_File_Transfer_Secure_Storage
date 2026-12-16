@@ -188,3 +188,45 @@ def test_decryption_failure_removes_temporary_file(tmp_path):
     )
 
     assert temporary_files == []
+
+
+def test_encryption_failure_removes_partial_output(tmp_path, monkeypatch):
+
+    import client.transfer as transfer
+
+    original = tmp_path / "original.bin"
+    original.write_bytes(
+        b"A" * (transfer.CHUNK_SIZE + 100)
+    )
+
+    original_hash = transfer.calculate_sha256(original)
+
+    encrypted_dir = tmp_path / "encrypted"
+    key = generate_key()
+
+    real_encrypt_data = transfer.encrypt_data
+    call_count = 0
+
+    def fail_on_second_chunk(data, encryption_key):
+        nonlocal call_count
+        call_count += 1
+
+        if call_count == 2:
+            raise RuntimeError("Simulated encryption failure.")
+
+        return real_encrypt_data(data, encryption_key)
+
+    monkeypatch.setattr(
+        transfer,
+        "encrypt_data",
+        fail_on_second_chunk
+    )
+
+    with pytest.raises(
+        RuntimeError,
+        match="Simulated encryption failure"
+    ):
+        encrypt_file(original, encrypted_dir, key)
+
+    assert list(encrypted_dir.iterdir()) == []
+    assert transfer.calculate_sha256(original) == original_hash
