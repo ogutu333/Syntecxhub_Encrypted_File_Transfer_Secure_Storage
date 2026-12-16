@@ -315,12 +315,17 @@ def decrypt_file(input_dir, output_path, key):
 
     manifest_path = input_dir / "manifest.json"
 
-    # Reject oversized manifests before parsing JSON.
-    if manifest_path.stat().st_size > MAX_MANIFEST_SIZE:
+    # Read only the permitted manifest size plus one byte.
+    with open(manifest_path, "rb") as manifest_file:
+        manifest_data = manifest_file.read(MAX_MANIFEST_SIZE + 1)
+
+    if len(manifest_data) > MAX_MANIFEST_SIZE:
         raise ValueError("Manifest exceeds maximum size.")
 
-    with open(manifest_path, "r") as manifest_file:
-        manifest = json.load(manifest_file)
+    try:
+        manifest = json.loads(manifest_data)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        raise ValueError("Invalid manifest JSON.")
 
     # Validate the salt before deriving keys.
     try:

@@ -1,4 +1,3 @@
-
 import json
 
 from client.encryption import generate_key
@@ -323,5 +322,29 @@ def test_original_file_size_limit_enforced(tmp_path):
 
     with pytest.raises(ValueError, match="Invalid manifest structure"):
         decrypt_file(encrypted_dir, reconstructed, key)
+
+    assert not reconstructed.exists()
+
+def test_invalid_manifest_json_rejected(tmp_path):
+    import pytest
+
+    encrypted_dir, reconstructed, key = prepare_encrypted_file(
+        tmp_path
+    )
+
+    manifest_path = encrypted_dir / "manifest.json"
+
+    # Replace the valid manifest with malformed JSON.
+    manifest_path.write_bytes(b'{"algorithm": invalid}')
+
+    with pytest.raises(
+        ValueError,
+        match="Invalid manifest JSON"
+    ):
+        decrypt_file(
+            encrypted_dir,
+            reconstructed,
+            key
+        )
 
     assert not reconstructed.exists()
