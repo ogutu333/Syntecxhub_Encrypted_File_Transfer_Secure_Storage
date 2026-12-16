@@ -2,6 +2,7 @@ import re
 import json
 import hashlib
 import os
+import tempfile
 
 from pathlib import Path
 
@@ -362,14 +363,20 @@ def decrypt_file(input_dir, output_path, key):
     if actual_indexes != expected_indexes:
         raise ValueError("Invalid chunk ordering.")
 
-    temporary_path = output_path.with_name(
-        output_path.name + ".tmp"
-    )
+    temporary_path = None
 
     try:
-        total_size = 0
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            dir=output_path.parent,
+            prefix=f".{output_path.name}.",
+            suffix=".tmp",
+            delete=False
+        ) as destination:
 
-        with open(temporary_path, "xb") as destination:
+            temporary_path = Path(destination.name)
+
+            total_size = 0
 
             for chunk_info in chunks:
 
@@ -426,7 +433,8 @@ def decrypt_file(input_dir, output_path, key):
         temporary_path.replace(output_path)
 
     except Exception:
-        temporary_path.unlink(missing_ok=True)
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
         raise
 
     return {
