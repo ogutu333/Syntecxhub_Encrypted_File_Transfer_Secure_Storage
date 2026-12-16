@@ -191,6 +191,19 @@ def encrypt_file(file_path, output_dir, key):
     if not file_path.is_file():
         raise FileNotFoundError("Input file does not exist.")
 
+    # Enforce file and chunk limits before encryption begins.
+    file_size = file_path.stat().st_size
+
+    if file_size > MAX_FILE_SIZE:
+        raise ValueError("File exceeds maximum size.")
+
+    expected_chunks = (
+        (file_size + CHUNK_SIZE - 1) // CHUNK_SIZE
+    )
+
+    if expected_chunks > MAX_CHUNKS:
+        raise ValueError("File exceeds maximum chunk count.")
+
     if output_dir.exists() and any(output_dir.iterdir()):
         raise FileExistsError(
             "Output directory must be empty."

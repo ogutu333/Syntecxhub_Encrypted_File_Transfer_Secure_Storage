@@ -138,3 +138,16 @@ def test_wrong_key_cannot_reconstruct_file(tmp_path):
 
     assert not reconstructed.exists()
 
+def test_oversized_file_rejected_before_encryption(tmp_path):
+    from client.transfer import MAX_FILE_SIZE
+
+    source_file = tmp_path / "oversized.bin"
+    output_dir = tmp_path / "encrypted"
+
+    with open(source_file, "wb") as source:
+        source.truncate(MAX_FILE_SIZE + 1)
+
+    with pytest.raises(ValueError, match="File exceeds maximum size"):
+        encrypt_file(source_file, output_dir, generate_key())
+
+    assert not output_dir.exists()
