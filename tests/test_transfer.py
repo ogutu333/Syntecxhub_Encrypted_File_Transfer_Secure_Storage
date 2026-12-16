@@ -151,3 +151,40 @@ def test_oversized_file_rejected_before_encryption(tmp_path):
         encrypt_file(source_file, output_dir, generate_key())
 
     assert not output_dir.exists()
+
+def test_decryption_failure_removes_temporary_file(tmp_path):
+
+    original = tmp_path / "original.txt"
+    original.write_bytes(b"Confidential security evidence.")
+
+    encrypted_dir = tmp_path / "encrypted"
+    reconstructed = tmp_path / "reconstructed.txt"
+
+    key = generate_key()
+
+    encrypt_file(original, encrypted_dir, key)
+
+    # Modify the encrypted chunk to trigger an integrity failure.
+    chunk_path = encrypted_dir / "chunk_000000.bin"
+
+    tampered = bytearray(chunk_path.read_bytes())
+    tampered[0] ^= 1
+
+    chunk_path.write_bytes(tampered)
+
+    with pytest.raises(ValueError, match="integrity"):
+        decrypt_file(
+            encrypted_dir,
+            reconstructed,
+            key
+        )
+
+    # Confirm that no incomplete output remains.
+    assert not reconstructed.exists()
+
+    # Confirm that no temporary file remains.
+    temporary_files = list(
+        tmp_path.glob(".reconstructed.txt.*.tmp")
+    )
+
+    assert temporary_files == []
