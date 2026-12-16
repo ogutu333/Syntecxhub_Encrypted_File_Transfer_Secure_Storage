@@ -17,6 +17,7 @@ KEY_SIZE = 32
 NONCE_SIZE = 12
 SALT_SIZE = 16
 
+MAX_KEY_FILE_SIZE = 16 * 1024  # 16 KiB
 
 def generate_master_key():
     """Generate a cryptographically secure 256-bit master key."""
@@ -44,7 +45,7 @@ def derive_key_encryption_key(password, salt):
 
 def protect_master_key(master_key, password, key_file):
     """Encrypt and save the master key using a password-derived key."""
-    if len(master_key) != KEY_SIZE:
+    if not isinstance(master_key, bytes) or len(master_key) != KEY_SIZE:
         raise ValueError("Master key must be 32 bytes.")
 
     key_file = Path(key_file)
@@ -78,13 +79,32 @@ def protect_master_key(master_key, password, key_file):
 
     key_file.parent.mkdir(parents=True, exist_ok=True)
 
-    with key_file.open("x", encoding="utf-8") as file:
-        json.dump(key_data, file, indent=4)
+    file_descriptor = None
+    file_created = False
 
     try:
-        os.chmod(key_file, 0o600)
-    except OSError:
-        key_file.unlink(missing_ok=True)
+        file_descriptor = os.open(
+            key_file,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+            0o600,
+        )
+        file_created = True
+
+        with os.fdopen(
+            file_descriptor,
+            "w",
+            encoding="utf-8",
+        ) as file:
+            file_descriptor = None
+            json.dump(key_data, file, indent=4)
+
+    except Exception:
+        if file_descriptor is not None:
+            os.close(file_descriptor)
+
+        if file_created:
+            key_file.unlink(missing_ok=True)
+
         raise
 
 
@@ -92,32 +112,73 @@ def unlock_master_key(password, key_file):
     """Recover the master key using the correct password."""
     key_file = Path(key_file)
 
-    with key_file.open("r", encoding="utf-8") as file:
-        key_data = json.load(file)
+    try:
+        with key_file.open("rb") as file:
+            raw_data = file.read(MAX_KEY_FILE_SIZE + 1)
 
-    if key_data.get("algorithm") != "AES-256-GCM":
+        if len(raw_data) > MAX_KEY_FILE_SIZE:
+            raise ValueError("Key file exceeds maximum size.")
+
+        key_data = json.loads(raw_data.decode("utf-8"))
+
+    except (json.JSONDecodeError, UnicodeDecodeError) as error:
+        raise ValueError("Invalid key file format.") from error
+
+    if not isinstance(key_data, dict):
+        raise ValueError("Invalid key file structure.")
+
+    required_fields = {
+        "algorithm",
+        "key_derivation",
+        "salt",
+        "nonce",
+        "encrypted_master_key",
+        "argon2_parameters",
+    }
+
+    if not required_fields.issubset(key_data):
+        raise ValueError("Key file is missing required fields.")
+
+    if key_data["algorithm"] != "AES-256-GCM":
         raise ValueError("Unsupported encryption algorithm.")
 
-    if key_data.get("key_derivation") != "Argon2id":
+    if key_data["key_derivation"] != "Argon2id":
         raise ValueError("Unsupported key derivation method.")
 
-    salt = bytes.fromhex(key_data["salt"])
-    nonce = bytes.fromhex(key_data["nonce"])
-    encrypted_master_key = bytes.fromhex(
-        key_data["encrypted_master_key"]
-    )
+    salt_hex = key_data["salt"]
+    nonce_hex = key_data["nonce"]
+    encrypted_key_hex = key_data["encrypted_master_key"]
 
-    if len(salt) != SALT_SIZE or len(nonce) != NONCE_SIZE:
+    if not all(
+        isinstance(value, str)
+        for value in (salt_hex, nonce_hex, encrypted_key_hex)
+    ):
+        raise ValueError("Invalid key file field types.")
+
+    try:
+        salt = bytes.fromhex(salt_hex)
+        nonce = bytes.fromhex(nonce_hex)
+        encrypted_master_key = bytes.fromhex(encrypted_key_hex)
+    except ValueError as error:
+        raise ValueError("Invalid hexadecimal key data.") from error
+
+    if (
+        len(salt) != SALT_SIZE
+        or len(nonce) != NONCE_SIZE
+        or len(encrypted_master_key) != KEY_SIZE + 16
+    ):
         raise ValueError("Invalid key file parameters.")
 
     parameters = key_data["argon2_parameters"]
 
-    if parameters != {
+    expected_parameters = {
         "time_cost": ARGON2_TIME_COST,
         "memory_cost": ARGON2_MEMORY_COST,
         "parallelism": ARGON2_PARALLELISM,
         "hash_length": ARGON2_HASH_LENGTH,
-    }:
+    }
+
+    if not isinstance(parameters, dict) or parameters != expected_parameters:
         raise ValueError("Unsupported Argon2id parameters.")
 
     kek = derive_key_encryption_key(password, salt)
