@@ -275,3 +275,42 @@ def test_file_growth_during_encryption_is_rejected(tmp_path, monkeypatch):
         encrypt_file(original, encrypted_dir, generate_key())
 
     assert list(encrypted_dir.iterdir()) == []
+
+def test_manifest_write_failure_removes_partial_output(
+    tmp_path,
+    monkeypatch
+):
+    import client.transfer as transfer
+
+    original = tmp_path / "original.txt"
+    original.write_bytes(b"Sensitive test data" * 100)
+
+    original_hash = transfer.calculate_sha256(original)
+
+    encrypted_dir = tmp_path / "encrypted"
+
+    def fail_during_manifest_write(manifest, file_object, **kwargs):
+        file_object.write('{"partial":')
+        raise OSError("Simulated manifest write failure.")
+
+    monkeypatch.setattr(
+        transfer.json,
+        "dump",
+        fail_during_manifest_write
+    )
+
+    with pytest.raises(
+        OSError,
+        match="Simulated manifest write failure"
+    ):
+        encrypt_file(
+            original,
+            encrypted_dir,
+            generate_key()
+        )
+
+    # No partial encrypted files should remain.
+    assert list(encrypted_dir.iterdir()) == []
+
+    # The original file must remain unchanged.
+    assert transfer.calculate_sha256(original) == original_hash
