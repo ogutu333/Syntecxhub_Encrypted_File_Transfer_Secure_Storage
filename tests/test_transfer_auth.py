@@ -348,3 +348,52 @@ def test_invalid_manifest_json_rejected(tmp_path):
         )
 
     assert not reconstructed.exists()
+
+def test_manifest_symlink_is_rejected(tmp_path):
+    import pytest
+
+    encrypted_dir, reconstructed, key = prepare_encrypted_file(
+        tmp_path
+    )
+
+    manifest_path = encrypted_dir / "manifest.json"
+    external_manifest = tmp_path / "external_manifest.json"
+
+    # Copy the valid manifest outside the encrypted directory.
+    external_manifest.write_bytes(manifest_path.read_bytes())
+
+    # Replace the original manifest with a symbolic link.
+    manifest_path.unlink()
+    manifest_path.symlink_to(external_manifest)
+
+    with pytest.raises(OSError):
+        decrypt_file(encrypted_dir, reconstructed, key)
+
+    assert not reconstructed.exists()
+
+def test_chunk_symlink_is_rejected(tmp_path):
+    import pytest
+
+    encrypted_dir, reconstructed, key = prepare_encrypted_file(
+        tmp_path
+    )
+
+    manifest_path = encrypted_dir / "manifest.json"
+
+    with open(manifest_path, "r") as file:
+        manifest = json.load(file)
+
+    chunk_path = encrypted_dir / manifest["chunks"][0]["filename"]
+    external_chunk = tmp_path / "external_chunk.bin"
+
+    # Copy the original encrypted chunk outside the directory.
+    external_chunk.write_bytes(chunk_path.read_bytes())
+
+    # Replace the chunk with a symbolic link.
+    chunk_path.unlink()
+    chunk_path.symlink_to(external_chunk)
+
+    with pytest.raises(OSError):
+        decrypt_file(encrypted_dir, reconstructed, key)
+
+    assert not reconstructed.exists()

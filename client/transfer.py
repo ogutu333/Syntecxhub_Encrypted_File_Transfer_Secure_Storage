@@ -3,6 +3,7 @@ import json
 import hashlib
 import os
 import tempfile
+import stat
 
 from pathlib import Path
 
@@ -18,6 +19,31 @@ CHUNK_SIZE = 1024 * 1024  # 1 MB
 MAX_MANIFEST_SIZE = 10 * 1024 * 1024  # 10 MB
 MAX_FILE_SIZE = 1024 * 1024 * 1024  # 1 GB
 MAX_CHUNKS = 1024
+
+def _open_regular_file(file_path):
+    """
+    Open a regular file without following symbolic links.
+
+    Verify the opened file descriptor rather than relying
+    only on a check of the file's pathname.
+    """
+
+    file_descriptor = os.open(
+        file_path,
+        os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    )
+
+    try:
+        file_info = os.fstat(file_descriptor)
+
+        if not stat.S_ISREG(file_info.st_mode):
+            raise ValueError("Expected a regular file.")
+
+        return os.fdopen(file_descriptor, "rb")
+
+    except Exception:
+        os.close(file_descriptor)
+        raise
 
 def validate_manifest_structure(manifest):
     """
@@ -319,7 +345,7 @@ def decrypt_file(input_dir, output_path, key):
     manifest_path = input_dir / "manifest.json"
 
     # Read only the permitted manifest size plus one byte.
-    with open(manifest_path, "rb") as manifest_file:
+    with _open_regular_file(manifest_path) as manifest_file:
         manifest_data = manifest_file.read(MAX_MANIFEST_SIZE + 1)
 
     if len(manifest_data) > MAX_MANIFEST_SIZE:
@@ -420,7 +446,8 @@ def decrypt_file(input_dir, output_path, key):
 
                 chunk_path = input_dir / filename
 
-                ciphertext = chunk_path.read_bytes()
+                with _open_regular_file(chunk_path) as chunk_file:
+                    ciphertext = chunk_file.read()
 
                 actual_hash = hashlib.sha256(
                     ciphertext
