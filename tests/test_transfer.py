@@ -368,3 +368,73 @@ def test_manifest_hash_matches_data_actually_encrypted(tmp_path, monkeypatch):
     assert manifest["original_sha256"] == hashlib.sha256(
         original_data
     ).hexdigest()
+
+
+def test_existing_output_file_is_preserved(tmp_path):
+    original = tmp_path / "original.txt"
+    original.write_bytes(b"Confidential original data.")
+
+    encrypted_dir = tmp_path / "encrypted"
+    key = generate_key()
+
+    encrypt_file(original, encrypted_dir, key)
+
+    reconstructed = tmp_path / "reconstructed.txt"
+    existing_data = b"Do not overwrite this file."
+    reconstructed.write_bytes(existing_data)
+
+    with pytest.raises(
+        FileExistsError,
+        match="Output file already exists"
+    ):
+        decrypt_file(
+            encrypted_dir,
+            reconstructed,
+            key
+        )
+
+    assert reconstructed.read_bytes() == existing_data
+
+
+def test_destination_created_during_decryption_is_preserved(
+    tmp_path, monkeypatch
+):
+    import client.transfer as transfer
+
+    original = tmp_path / "original.txt"
+    original_data = b"Verified encrypted content."
+    original.write_bytes(original_data)
+
+    encrypted_dir = tmp_path / "encrypted"
+    reconstructed = tmp_path / "reconstructed.txt"
+    key = generate_key()
+
+    encrypt_file(original, encrypted_dir, key)
+
+    competing_data = b"Another process created this file."
+
+    real_link = transfer.os.link
+
+    def create_destination_before_link(source, destination):
+        Path(destination).write_bytes(competing_data)
+        return real_link(source, destination)
+
+    monkeypatch.setattr(
+        transfer.os,
+        "link",
+        create_destination_before_link
+    )
+
+    with pytest.raises(FileExistsError):
+        transfer.decrypt_file(
+            encrypted_dir,
+            reconstructed,
+            key
+        )
+
+    assert reconstructed.read_bytes() == competing_data
+
+    # The failed operation must also clean up its temporary file.
+    assert not list(
+        tmp_path.glob(".reconstructed.txt.*.tmp")
+    )

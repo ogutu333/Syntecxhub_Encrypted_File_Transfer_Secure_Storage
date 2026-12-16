@@ -456,7 +456,12 @@ def decrypt_file(input_dir, output_path, key):
         if actual_file_hash != manifest["original_sha256"]:
             raise ValueError("Original file hash mismatch.")
 
-        temporary_path.replace(output_path)
+        # Create the destination without overwriting an existing file.
+        os.link(temporary_path, output_path)
+
+        # Remove the temporary filename after successful linking.
+        temporary_path.unlink()
+        temporary_path = None
 
     except Exception:
         if temporary_path is not None:
