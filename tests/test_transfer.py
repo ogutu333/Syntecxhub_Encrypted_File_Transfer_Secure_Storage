@@ -314,3 +314,57 @@ def test_manifest_write_failure_removes_partial_output(
 
     # The original file must remain unchanged.
     assert transfer.calculate_sha256(original) == original_hash
+
+
+def test_manifest_hash_matches_data_actually_encrypted(tmp_path, monkeypatch):
+    import hashlib
+    import client.transfer as transfer
+
+    original = tmp_path / "changing_source.bin"
+    original_data = (
+        b"A" * transfer.CHUNK_SIZE
+        + b"B" * 100
+    )
+    original.write_bytes(original_data)
+
+    encrypted_dir = tmp_path / "encrypted"
+    reconstructed = tmp_path / "reconstructed.bin"
+    key = generate_key()
+
+    real_encrypt_data = transfer.encrypt_data
+    modified = False
+
+    def modify_source_after_first_read(data, encryption_key):
+        nonlocal modified
+
+        if not modified:
+            modified = True
+
+            with open(original, "r+b") as source:
+                source.write(b"C" * transfer.CHUNK_SIZE)
+
+        return real_encrypt_data(data, encryption_key)
+
+    monkeypatch.setattr(
+        transfer,
+        "encrypt_data",
+        modify_source_after_first_read
+    )
+
+    manifest = transfer.encrypt_file(
+        original,
+        encrypted_dir,
+        key
+    )
+
+    transfer.decrypt_file(
+        encrypted_dir,
+        reconstructed,
+        key
+    )
+
+    assert reconstructed.read_bytes() == original_data
+
+    assert manifest["original_sha256"] == hashlib.sha256(
+        original_data
+    ).hexdigest()

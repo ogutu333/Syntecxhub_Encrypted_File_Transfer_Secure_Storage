@@ -229,6 +229,7 @@ def encrypt_file(file_path, output_dir, key):
         chunks_metadata = []
         total_chunks = 0
         original_size = 0
+        original_sha256 = hashlib.sha256()
 
         with open(file_path, "rb") as source:
 
@@ -240,6 +241,8 @@ def encrypt_file(file_path, output_dir, key):
 
                 if original_size + len(chunk) > MAX_FILE_SIZE:
                     raise ValueError("File exceeds maximum size.")
+
+                original_sha256.update(chunk)
 
                 nonce, ciphertext = encrypt_data(
                     chunk,
@@ -274,7 +277,7 @@ def encrypt_file(file_path, output_dir, key):
             "chunk_size": CHUNK_SIZE,
             "total_chunks": total_chunks,
             "original_size": original_size,
-            "original_sha256": calculate_sha256(file_path),
+            "original_sha256": original_sha256.hexdigest(),
             "chunks": chunks_metadata
         }
 
