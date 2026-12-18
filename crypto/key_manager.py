@@ -1,6 +1,6 @@
-
 import json
 import os
+import stat
 from pathlib import Path
 
 from argon2.low_level import Type, hash_secret_raw
@@ -18,6 +18,28 @@ NONCE_SIZE = 12
 SALT_SIZE = 16
 
 MAX_KEY_FILE_SIZE = 16 * 1024  # 16 KiB
+
+def _open_regular_file(file_path):
+    """
+    Open a regular file without following symbolic links.
+    """
+
+    file_descriptor = os.open(
+        file_path,
+        os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    )
+
+    try:
+        file_info = os.fstat(file_descriptor)
+
+        if not stat.S_ISREG(file_info.st_mode):
+            raise ValueError("Expected a regular key file.")
+
+        return os.fdopen(file_descriptor, "rb")
+
+    except Exception:
+        os.close(file_descriptor)
+        raise
 
 def generate_master_key():
     """Generate a cryptographically secure 256-bit master key."""
@@ -113,7 +135,7 @@ def unlock_master_key(password, key_file):
     key_file = Path(key_file)
 
     try:
-        with key_file.open("rb") as file:
+        with _open_regular_file(key_file) as file:
             raw_data = file.read(MAX_KEY_FILE_SIZE + 1)
 
         if len(raw_data) > MAX_KEY_FILE_SIZE:

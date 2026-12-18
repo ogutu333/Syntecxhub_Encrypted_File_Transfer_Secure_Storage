@@ -1,4 +1,3 @@
-
 import json
 import pytest
 
@@ -10,12 +9,10 @@ from crypto.key_manager import (
     unlock_master_key,
 )
 
-
 def test_master_key_is_32_bytes():
     key = generate_master_key()
 
     assert len(key) == 32
-
 
 def test_master_key_can_be_protected_and_recovered(tmp_path):
     key = generate_master_key()
@@ -30,7 +27,6 @@ def test_master_key_can_be_protected_and_recovered(tmp_path):
 
     assert recovered_key == key
 
-
 def test_wrong_password_is_rejected(tmp_path):
     key = generate_master_key()
     key_file = tmp_path / "master_key.json"
@@ -39,7 +35,6 @@ def test_wrong_password_is_rejected(tmp_path):
 
     with pytest.raises(InvalidTag):
         unlock_master_key("WrongPassword123!", key_file)
-
 
 def test_modified_encrypted_key_is_rejected(tmp_path):
     key = generate_master_key()
@@ -60,7 +55,6 @@ def test_modified_encrypted_key_is_rejected(tmp_path):
     with pytest.raises(InvalidTag):
         unlock_master_key("StrongTestPassword123!", key_file)
 
-
 def test_existing_key_file_cannot_be_overwritten(tmp_path):
     key = generate_master_key()
     key_file = tmp_path / "master_key.json"
@@ -70,14 +64,12 @@ def test_existing_key_file_cannot_be_overwritten(tmp_path):
     with pytest.raises(FileExistsError):
         protect_master_key(key, "AnotherPassword123!", key_file)
 
-
 def test_empty_password_is_rejected(tmp_path):
     key = generate_master_key()
     key_file = tmp_path / "master_key.json"
 
     with pytest.raises(ValueError, match="Password must not be empty"):
         protect_master_key(key, "", key_file)
-
 
 def test_key_file_permissions_are_restricted(tmp_path):
     key = generate_master_key()
@@ -94,14 +86,12 @@ def test_malformed_key_file_is_rejected(tmp_path):
     with pytest.raises(ValueError):
         unlock_master_key("StrongTestPassword123!", key_file)
 
-
 def test_non_dictionary_key_file_is_rejected(tmp_path):
     key_file = tmp_path / "master_key.json"
     key_file.write_text(json.dumps(["invalid", "structure"]))
 
     with pytest.raises(ValueError):
         unlock_master_key("StrongTestPassword123!", key_file)
-
 
 def test_invalid_hex_data_is_rejected(tmp_path):
     key = generate_master_key()
@@ -115,7 +105,6 @@ def test_invalid_hex_data_is_rejected(tmp_path):
 
     with pytest.raises(ValueError):
         unlock_master_key("StrongTestPassword123!", key_file)
-
 
 def test_invalid_master_key_type_is_rejected(tmp_path):
     key_file = tmp_path / "master_key.json"
@@ -174,4 +163,31 @@ def test_invalid_key_file_field_types_are_rejected(
     key_file.write_text(json.dumps(key_data))
 
     with pytest.raises(ValueError):
+        unlock_master_key("StrongTestPassword123!", key_file)
+
+def test_key_file_symlink_is_rejected(tmp_path):
+    key = generate_master_key()
+    key_file = tmp_path / "master_key.json"
+    external_key_file = tmp_path / "external_key.json"
+
+    protect_master_key(
+        key,
+        "StrongTestPassword123!",
+        key_file,
+    )
+
+    external_key_file.write_bytes(key_file.read_bytes())
+
+    key_file.unlink()
+    key_file.symlink_to(external_key_file)
+
+    with pytest.raises(OSError):
+        unlock_master_key("StrongTestPassword123!", key_file)
+
+def test_non_regular_key_file_is_rejected(tmp_path):
+    key_file = tmp_path / "master_key.json"
+
+    key_file.mkdir()
+
+    with pytest.raises(ValueError, match="regular key file"):
         unlock_master_key("StrongTestPassword123!", key_file)
