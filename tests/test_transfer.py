@@ -438,3 +438,32 @@ def test_destination_created_during_decryption_is_preserved(
     assert not list(
         tmp_path.glob(".reconstructed.txt.*.tmp")
     )
+
+def test_encrypted_files_have_restrictive_permissions(tmp_path):
+
+    import stat
+
+    original = tmp_path / "original.txt"
+    original.write_bytes(b"Confidential security information.")
+
+    encrypted_dir = tmp_path / "encrypted"
+
+    encrypt_file(
+        original,
+        encrypted_dir,
+        generate_key()
+    )
+
+    chunk_path = encrypted_dir / "chunk_000000.bin"
+    manifest_path = encrypted_dir / "manifest.json"
+
+    chunk_permissions = stat.S_IMODE(
+        chunk_path.stat().st_mode
+    )
+
+    manifest_permissions = stat.S_IMODE(
+        manifest_path.stat().st_mode
+    )
+
+    assert chunk_permissions == 0o600
+    assert manifest_permissions == 0o600

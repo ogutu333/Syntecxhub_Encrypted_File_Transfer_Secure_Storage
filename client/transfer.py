@@ -45,6 +45,22 @@ def _open_regular_file(file_path):
         os.close(file_descriptor)
         raise
 
+def _create_private_file(file_path, mode="wb"):
+    """
+    Create a new file with owner-only permissions.
+
+    O_EXCL prevents overwriting an existing file.
+    Mode 0o600 restricts access to the owner.
+    """
+
+    file_descriptor = os.open(
+        file_path,
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+        0o600
+    )
+
+    return os.fdopen(file_descriptor, mode)
+
 def validate_manifest_structure(manifest):
     """
     Validate manifest structure and metadata types.
@@ -278,7 +294,7 @@ def encrypt_file(file_path, output_dir, key):
                 chunk_filename = f"chunk_{total_chunks:06d}.bin"
                 chunk_path = output_dir / chunk_filename
 
-                with open(chunk_path, "xb") as encrypted_file:
+                with _create_private_file(chunk_path) as encrypted_file:
                     created_files.append(chunk_path)
                     encrypted_file.write(ciphertext)
 
@@ -315,7 +331,10 @@ def encrypt_file(file_path, output_dir, key):
 
         manifest_path = output_dir / "manifest.json"
 
-        with open(manifest_path, "x") as manifest_file:
+        with _create_private_file(
+            manifest_path,
+            mode="w"
+        ) as manifest_file:
             created_files.append(manifest_path)
             json.dump(manifest, manifest_file, indent=4)
 
