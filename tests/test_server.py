@@ -1,12 +1,15 @@
 import json
 import hashlib
 import stat
+import io
+import zipfile
+import uuid
 
 import pytest
 
 from fastapi.testclient import TestClient
 
-from client.transfer import encrypt_file
+from client.transfer import encrypt_file, decrypt_file
 from server.main import app
 
 
@@ -314,3 +317,130 @@ def test_uploaded_files_have_restricted_permissions(encrypted_upload):
 
     for stored_file in stored_dir.iterdir():
         assert stat.S_IMODE(stored_file.stat().st_mode) == 0o600
+
+def test_download_returns_valid_encrypted_upload_zip(encrypted_upload):
+    upload_response = client.post(
+        "/uploads",
+        data={
+            "manifest": json.dumps(encrypted_upload["manifest"])
+        },
+        files=encrypted_upload["chunks"]
+    )
+
+    assert upload_response.status_code == 201
+
+    upload_id = upload_response.json()["upload_id"]
+
+    response = client.get(f"/uploads/{upload_id}")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/zip"
+
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        names = archive.namelist()
+
+        assert "manifest.json" in names
+
+        for chunk in encrypted_upload["manifest"]["chunks"]:
+            filename = chunk["filename"]
+
+            assert filename in names
+
+            original_chunk = (
+                encrypted_upload["encrypted_dir"] / filename
+            ).read_bytes()
+
+            assert archive.read(filename) == original_chunk
+
+        assert archive.read("manifest.json") == json.dumps(
+            encrypted_upload["manifest"],
+            indent=4
+        ).encode("utf-8")
+
+def test_download_rejects_invalid_upload_id():
+    response = client.get("/uploads/not-a-valid-uuid")
+
+    assert response.status_code == 400
+
+def test_download_rejects_missing_upload(encrypted_upload):
+    missing_id = str(uuid.uuid4())
+
+    response = client.get(f"/uploads/{missing_id}")
+
+    assert response.status_code == 404
+
+def test_download_rejects_tampered_stored_chunk(encrypted_upload):
+    upload_response = client.post(
+        "/uploads",
+        data={
+            "manifest": json.dumps(encrypted_upload["manifest"])
+        },
+        files=encrypted_upload["chunks"]
+    )
+
+    assert upload_response.status_code == 201
+
+    upload_id = upload_response.json()["upload_id"]
+
+    from server.main import UPLOAD_STORAGE_DIR
+
+    stored_dir = UPLOAD_STORAGE_DIR / upload_id
+
+    chunk_filename = encrypted_upload["manifest"]["chunks"][0]["filename"]
+    chunk_path = stored_dir / chunk_filename
+
+    chunk_path.write_bytes(b"tampered encrypted data")
+
+    response = client.get(f"/uploads/{upload_id}")
+
+    assert response.status_code == 500
+
+def test_end_to_end_encrypted_file_transfer(encrypted_upload, tmp_path):
+    original_file = tmp_path / "confidential.txt"
+    original_data = original_file.read_bytes()
+
+    key = b"T" * 32
+
+    # Upload encrypted data.
+    upload_response = client.post(
+        "/uploads",
+        data={
+            "manifest": json.dumps(encrypted_upload["manifest"])
+        },
+        files=encrypted_upload["chunks"]
+    )
+
+    assert upload_response.status_code == 201
+
+    upload_id = upload_response.json()["upload_id"]
+
+    # Download the encrypted archive.
+    download_response = client.get(f"/uploads/{upload_id}")
+
+    assert download_response.status_code == 200
+
+    # Extract the downloaded archive.
+    downloaded_dir = tmp_path / "downloaded"
+    downloaded_dir.mkdir()
+
+    with zipfile.ZipFile(io.BytesIO(download_response.content)) as archive:
+        archive.extractall(downloaded_dir)
+
+    # Decrypt the downloaded encrypted files.
+    recovered_file = tmp_path / "recovered.txt"
+
+    decrypt_file(
+        downloaded_dir,
+        recovered_file,
+        key
+    )
+
+    # Verify the recovered file matches the original.
+    recovered_hash = hashlib.sha256(
+        recovered_file.read_bytes()
+    ).hexdigest()
+
+    original_hash = hashlib.sha256(original_data).hexdigest()
+
+    assert recovered_hash == original_hash
+    assert recovered_file.read_bytes() == original_data

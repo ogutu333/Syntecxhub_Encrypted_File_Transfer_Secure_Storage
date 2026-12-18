@@ -5,10 +5,13 @@ import re
 import shutil
 import tempfile
 import uuid
+import zipfile
 
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+
+from fastapi.responses import StreamingResponse
 
 from client.transfer import (
     validate_manifest_structure,
@@ -246,3 +249,119 @@ async def upload_encrypted_file(
         if staging_dir is not None:
             shutil.rmtree(staging_dir, ignore_errors=True)
 
+@app.get("/uploads/{upload_id}")
+async def download_encrypted_file(upload_id: str):
+    """Return a validated encrypted upload as a ZIP archive."""
+
+    # Accept only canonical UUIDs.
+    try:
+        parsed_id = uuid.UUID(upload_id)
+
+        if str(parsed_id) != upload_id:
+            raise ValueError("Invalid upload ID.")
+
+    except (ValueError, AttributeError):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid upload ID."
+        )
+
+    upload_dir = UPLOAD_STORAGE_DIR / upload_id
+
+    if upload_dir.is_symlink() or not upload_dir.is_dir():
+        raise HTTPException(
+            status_code=404,
+            detail="Upload not found."
+        )
+
+    manifest_path = upload_dir / "manifest.json"
+
+    try:
+        if manifest_path.is_symlink():
+            raise ValueError("Invalid manifest file.")
+
+        with manifest_path.open("rb") as source:
+            manifest_data = source.read(MAX_MANIFEST_SIZE + 1)
+
+        if len(manifest_data) > MAX_MANIFEST_SIZE:
+            raise ValueError("Manifest too large.")
+
+        manifest = json.loads(
+            manifest_data,
+            object_pairs_hook=reject_duplicate_json_keys
+        )
+
+        validate_upload_manifest(manifest)
+
+    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+        raise HTTPException(
+            status_code=500,
+            detail="Stored upload is invalid."
+        )
+
+    archive_file = tempfile.TemporaryFile(mode="w+b")
+
+    try:
+        with zipfile.ZipFile(
+            archive_file,
+            mode="w",
+            compression=zipfile.ZIP_STORED
+        ) as archive:
+
+            archive.writestr("manifest.json", manifest_data)
+
+            for chunk in manifest["chunks"]:
+                filename = chunk["filename"]
+                chunk_path = upload_dir / filename
+
+                if chunk_path.is_symlink():
+                    raise ValueError("Invalid stored chunk.")
+
+                expected_size = chunk["size"] + 16
+
+                if expected_size > MAX_ENCRYPTED_CHUNK_SIZE:
+                    raise ValueError("Invalid chunk size.")
+
+                with chunk_path.open("rb") as source:
+                    data = source.read(MAX_ENCRYPTED_CHUNK_SIZE + 1)
+
+                if len(data) != expected_size:
+                    raise ValueError("Invalid stored chunk size.")
+
+                if hashlib.sha256(data).hexdigest() != chunk["sha256"]:
+                    raise ValueError("Stored chunk integrity failure.")
+
+                archive.writestr(filename, data)
+
+        archive_file.seek(0)
+
+    except (OSError, ValueError, zipfile.BadZipFile):
+        archive_file.close()
+
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to retrieve stored upload."
+        )
+
+    def stream_archive():
+        try:
+            while True:
+                data = archive_file.read(READ_SIZE)
+
+                if not data:
+                    break
+
+                yield data
+
+        finally:
+            archive_file.close()
+
+    return StreamingResponse(
+        stream_archive(),
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="{upload_id}.zip"'
+            )
+        }
+    )
