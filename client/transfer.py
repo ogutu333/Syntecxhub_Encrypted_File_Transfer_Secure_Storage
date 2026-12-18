@@ -253,37 +253,43 @@ def encrypt_file(file_path, output_dir, key):
     """
 
     file_path = Path(file_path)
-    output_dir = _validate_directory(
-        output_dir,
-        "Output directory"
-    )
 
     if not file_path.is_file():
         raise FileNotFoundError("Input file does not exist.")
 
-    # Enforce file and chunk limits before encryption begins.
-    file_size = file_path.stat().st_size
-
-    if file_size > MAX_FILE_SIZE:
-        raise ValueError("File exceeds maximum size.")
-
-    expected_chunks = (
-        (file_size + CHUNK_SIZE - 1) // CHUNK_SIZE
-    )
-
-    if expected_chunks > MAX_CHUNKS:
-        raise ValueError("File exceeds maximum chunk count.")
-
-    if output_dir.exists() and any(output_dir.iterdir()):
-        raise FileExistsError(
-            "Output directory must be empty."
-        )
-
-    output_dir.mkdir(parents=True, exist_ok=True)
-
+    source = None
     created_files = []
 
     try:
+
+        # Open the source without following symbolic links.
+        source = _open_regular_file(file_path)
+
+        output_dir = _validate_directory(
+            output_dir,
+            "Output directory"
+        )
+
+        # Enforce file and chunk limits before encryption begins.
+        file_size = file_path.stat().st_size
+
+        if file_size > MAX_FILE_SIZE:
+            raise ValueError("File exceeds maximum size.")
+
+        expected_chunks = (
+            (file_size + CHUNK_SIZE - 1) // CHUNK_SIZE
+        )
+
+        if expected_chunks > MAX_CHUNKS:
+            raise ValueError("File exceeds maximum chunk count.")
+
+        if output_dir.exists() and any(output_dir.iterdir()):
+            raise FileExistsError(
+                "Output directory must be empty."
+            )
+
+        output_dir.mkdir(parents=True, exist_ok=True)
+
         # Generate a unique salt for this file.
         salt = os.urandom(16)
 
@@ -298,7 +304,7 @@ def encrypt_file(file_path, output_dir, key):
         original_size = 0
         original_sha256 = hashlib.sha256()
 
-        with open(file_path, "rb") as source:
+        with source:
 
             while True:
                 chunk = source.read(CHUNK_SIZE)
@@ -366,6 +372,9 @@ def encrypt_file(file_path, output_dir, key):
         return manifest
 
     except Exception:
+        if source is not None:
+            source.close()
+
         # Remove only files created by this encryption attempt.
         for created_file in reversed(created_files):
             try:

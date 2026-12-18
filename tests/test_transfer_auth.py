@@ -485,3 +485,22 @@ def test_decryption_rejects_file_as_input_directory(tmp_path):
         )
 
     assert not reconstructed.exists()
+
+def test_encryption_source_symlink_is_rejected(tmp_path):
+
+    original = tmp_path / "original.txt"
+    original.write_bytes(b"Confidential information.")
+
+    linked_source = tmp_path / "linked_source.txt"
+    linked_source.symlink_to(original)
+
+    encrypted_dir = tmp_path / "encrypted"
+
+    with pytest.raises(OSError):
+        encrypt_file(
+            linked_source,
+            encrypted_dir,
+            generate_key()
+        )
+
+    assert not encrypted_dir.exists()
