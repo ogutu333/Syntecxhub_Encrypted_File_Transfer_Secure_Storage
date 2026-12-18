@@ -494,3 +494,41 @@ def test_decrypted_file_has_restrictive_permissions(tmp_path):
 
     assert output_permissions == 0o600
     assert reconstructed.read_bytes() == original.read_bytes()
+
+def test_oversized_encrypted_chunk_is_rejected(tmp_path):
+
+    import client.transfer as transfer
+
+    original = tmp_path / "original.txt"
+    original.write_bytes(b"Confidential data.")
+
+    encrypted_dir = tmp_path / "encrypted"
+    reconstructed = tmp_path / "reconstructed.txt"
+
+    key = generate_key()
+
+    encrypt_file(original, encrypted_dir, key)
+
+    chunk_path = encrypted_dir / "chunk_000000.bin"
+
+    # Simulate an unexpectedly oversized encrypted chunk.
+    with open(chunk_path, "wb") as chunk_file:
+        chunk_file.truncate(
+            transfer.MAX_ENCRYPTED_CHUNK_SIZE + 1
+        )
+
+    with pytest.raises(
+        ValueError,
+        match="Encrypted chunk exceeds maximum size"
+    ):
+        decrypt_file(
+            encrypted_dir,
+            reconstructed,
+            key
+        )
+
+    assert not reconstructed.exists()
+
+    assert not list(
+        tmp_path.glob(".reconstructed.txt.*.tmp")
+    )

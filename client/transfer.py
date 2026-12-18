@@ -14,11 +14,11 @@ from crypto.manifest_auth import (
     verify_manifest_hmac
 )
 
-
 CHUNK_SIZE = 1024 * 1024  # 1 MB
 MAX_MANIFEST_SIZE = 10 * 1024 * 1024  # 10 MB
 MAX_FILE_SIZE = 1024 * 1024 * 1024  # 1 GB
 MAX_CHUNKS = 1024
+MAX_ENCRYPTED_CHUNK_SIZE = CHUNK_SIZE + 16
 
 def _open_regular_file(file_path):
     """
@@ -466,7 +466,14 @@ def decrypt_file(input_dir, output_path, key):
                 chunk_path = input_dir / filename
 
                 with _open_regular_file(chunk_path) as chunk_file:
-                    ciphertext = chunk_file.read()
+                    ciphertext = chunk_file.read(
+                        MAX_ENCRYPTED_CHUNK_SIZE + 1
+                    )
+
+                if len(ciphertext) > MAX_ENCRYPTED_CHUNK_SIZE:
+                    raise ValueError(
+                        "Encrypted chunk exceeds maximum size."
+                    )
 
                 actual_hash = hashlib.sha256(
                     ciphertext
