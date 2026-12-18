@@ -397,3 +397,91 @@ def test_chunk_symlink_is_rejected(tmp_path):
         decrypt_file(encrypted_dir, reconstructed, key)
 
     assert not reconstructed.exists()
+
+def test_encryption_output_directory_symlink_is_rejected(tmp_path):
+
+    original = tmp_path / "original.txt"
+    original.write_bytes(b"Confidential information.")
+
+    actual_directory = tmp_path / "actual_encrypted"
+    actual_directory.mkdir()
+
+    linked_directory = tmp_path / "linked_encrypted"
+    linked_directory.symlink_to(
+        actual_directory,
+        target_is_directory=True
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="must not be a symbolic link"
+    ):
+        encrypt_file(
+            original,
+            linked_directory,
+            generate_key()
+        )
+
+    assert list(actual_directory.iterdir()) == []
+
+def test_decryption_input_directory_symlink_is_rejected(tmp_path):
+
+    encrypted_dir, reconstructed, key = prepare_encrypted_file(
+        tmp_path
+    )
+
+    linked_directory = tmp_path / "linked_encrypted"
+    linked_directory.symlink_to(
+        encrypted_dir,
+        target_is_directory=True
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="must not be a symbolic link"
+    ):
+        decrypt_file(
+            linked_directory,
+            reconstructed,
+            key
+        )
+
+    assert not reconstructed.exists()
+
+def test_encryption_rejects_file_as_output_directory(tmp_path):
+
+    original = tmp_path / "original.txt"
+    original.write_bytes(b"Confidential information.")
+
+    output_file = tmp_path / "not_a_directory"
+    output_file.write_text("existing data")
+
+    with pytest.raises(
+        ValueError,
+        match="Output directory must be a directory"
+    ):
+        encrypt_file(
+            original,
+            output_file,
+            generate_key()
+        )
+
+
+def test_decryption_rejects_file_as_input_directory(tmp_path):
+
+    input_file = tmp_path / "not_a_directory"
+    input_file.write_text("not a directory")
+
+    reconstructed = tmp_path / "reconstructed.txt"
+
+    with pytest.raises(
+        ValueError,
+        match="Input directory must be a directory"
+    ):
+        decrypt_file(
+            input_file,
+            reconstructed,
+            generate_key()
+        )
+
+    assert not reconstructed.exists()

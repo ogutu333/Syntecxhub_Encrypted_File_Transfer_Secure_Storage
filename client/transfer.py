@@ -61,6 +61,28 @@ def _create_private_file(file_path, mode="wb"):
 
     return os.fdopen(file_descriptor, mode)
 
+def _validate_directory(directory, description):
+    """
+    Validate that a path is an existing real directory
+    or a non-existing directory that can be created.
+
+    Reject symbolic links and non-directory paths.
+    """
+
+    directory = Path(directory)
+
+    if directory.is_symlink():
+        raise ValueError(
+            f"{description} must not be a symbolic link."
+        )
+
+    if directory.exists() and not directory.is_dir():
+        raise ValueError(
+            f"{description} must be a directory."
+        )
+
+    return directory
+
 def validate_manifest_structure(manifest):
     """
     Validate manifest structure and metadata types.
@@ -231,7 +253,10 @@ def encrypt_file(file_path, output_dir, key):
     """
 
     file_path = Path(file_path)
-    output_dir = Path(output_dir)
+    output_dir = _validate_directory(
+        output_dir,
+        "Output directory"
+    )
 
     if not file_path.is_file():
         raise FileNotFoundError("Input file does not exist.")
@@ -358,7 +383,10 @@ def decrypt_file(input_dir, output_path, key):
     verify the HMAC, then decrypt and reconstruct the file.
     """
 
-    input_dir = Path(input_dir)
+    input_dir = _validate_directory(
+        input_dir,
+        "Input directory"
+    )
     output_path = Path(output_path)
 
     manifest_path = input_dir / "manifest.json"
