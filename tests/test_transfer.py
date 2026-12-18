@@ -467,3 +467,30 @@ def test_encrypted_files_have_restrictive_permissions(tmp_path):
 
     assert chunk_permissions == 0o600
     assert manifest_permissions == 0o600
+
+def test_decrypted_file_has_restrictive_permissions(tmp_path):
+
+    import stat
+
+    original = tmp_path / "original.txt"
+    original.write_bytes(b"Confidential reconstructed data.")
+
+    encrypted_dir = tmp_path / "encrypted"
+    reconstructed = tmp_path / "reconstructed.txt"
+
+    key = generate_key()
+
+    encrypt_file(original, encrypted_dir, key)
+
+    decrypt_file(
+        encrypted_dir,
+        reconstructed,
+        key
+    )
+
+    output_permissions = stat.S_IMODE(
+        reconstructed.stat().st_mode
+    )
+
+    assert output_permissions == 0o600
+    assert reconstructed.read_bytes() == original.read_bytes()
